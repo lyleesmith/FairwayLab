@@ -1,0 +1,568 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#0b1120" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="FairwayLab" />
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
+  <link rel="apple-touch-icon" href="./icons/icon-192.png" />
+  <title>FairwayLab — Golf Carry, Green Dispersion &amp; Driving Range Studio</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <!-- Optional Shared Read-Only Banner -->
+  <div class="shared-banner hidden" id="sharedBanner">
+    <div class="shared-banner-inner">
+      <span id="sharedBannerText">Viewing a shared bag (read-only)</span>
+      <button class="btn primary small" id="exitSharedBtn">Start / Open My Own Bag</button>
+    </div>
+  </div>
+
+  <div class="app-shell">
+    <!-- Top Header -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 28 28" width="24" height="24" fill="none">
+            <circle cx="14" cy="14" r="12" fill="#16a34a" fill-opacity="0.22" stroke="#22c55e" stroke-width="1.8"/>
+            <line x1="13" y1="21" x2="13" y2="7" stroke="#f8fafc" stroke-width="1.8" stroke-linecap="round"/>
+            <polygon points="13,7 22,10.5 13,14" fill="#ef4444"/>
+            <ellipse cx="13" cy="21" rx="4.2" ry="1.6" fill="#fbbf24"/>
+          </svg>
+        </div>
+        <div>
+          <h1>FairwayLab</h1>
+          <p class="brand-sub">Carry Yardage, Individual Green Dispersion &amp; Driving Range Overlap Studio</p>
+        </div>
+      </div>
+
+      <div class="topbar-controls">
+        <div class="control-pill" title="Outlier filter applied across all clubs">
+          <label for="outlierSelect">Outliers</label>
+          <select id="outlierSelect">
+            <option value="iqr_15">1.5× IQR (TrackMan)</option>
+            <option value="iqr_10">1.0× IQR (Strict)</option>
+            <option value="none">Off (All Shots)</option>
+          </select>
+        </div>
+
+        <button class="btn primary" id="openImportBtn">
+          <span class="btn-ico">⬆</span> Import Sheets / CSV
+        </button>
+
+        <div class="dropdown-wrap">
+          <button class="btn" id="exportMenuBtn">⬇ Export ▾</button>
+          <div class="dropdown-menu hidden" id="exportMenu">
+            <button data-export="wide-csv">Google Sheets CSV (Columns = Clubs)</button>
+            <button data-export="tidy-csv">Shot Log CSV (Club, Carry)</button>
+            <button data-export="json">Full Backup (.json)</button>
+          </div>
+        </div>
+
+        <button class="btn ghost" id="openAddClubBtn">+ Club</button>
+
+        <button class="btn" id="openShareBtn" title="Share app or your bag">⤴ Share</button>
+
+        <button class="btn account-btn" id="accountBtn" title="Sign in to sync across devices">
+          <span class="sync-dot local" id="syncDot"></span>
+          <span id="accountBtnLabel">Cloud Sync</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Navigation & Bag KPI Bar -->
+    <div class="subbar">
+      <nav class="tab-bar" role="tablist" aria-label="Main Views">
+        <button class="tab-btn active" role="tab" data-tab="range" aria-selected="true">
+          <span class="tab-dot range-dot"></span> Driving Range &amp; Overlaps
+        </button>
+        <button class="tab-btn" role="tab" data-tab="all-greens" aria-selected="false">
+          <span class="tab-dot greens-dot"></span> All Greens (Separate)
+        </button>
+        <button class="tab-btn" role="tab" data-tab="inspector" aria-selected="false">
+          <span class="tab-dot inspector-dot"></span> Green Inspector &amp; Bag
+        </button>
+      </nav>
+
+      <div class="kpi-strip" id="kpiStrip">
+        <div class="kpi-item">
+          <span class="kpi-lbl">Clubs</span>
+          <strong class="kpi-val" id="kpiClubs">0</strong>
+        </div>
+        <div class="kpi-item">
+          <span class="kpi-lbl">Kept Shots</span>
+          <strong class="kpi-val" id="kpiShots">0</strong>
+        </div>
+        <div class="kpi-item">
+          <span class="kpi-lbl">Overlaps</span>
+          <strong class="kpi-val" id="kpiOverlaps">0</strong>
+        </div>
+      </div>
+    </div>
+
+    <!-- Main View Containers -->
+    <main class="main-content">
+      <!-- VIEW 1: DRIVING RANGE & OVERLAPS -->
+      <section class="view-section active" id="view-range">
+        <div class="card range-card">
+          <div class="toolbar">
+            <div class="toolbar-group">
+              <div class="segmented" id="rangeLayoutSeg" role="group" aria-label="Driving Range Layout">
+                <button class="seg-btn active" data-layout="lanes">Gapping Lanes + Overlap Rail</button>
+                <button class="seg-btn" data-layout="field">Top-Down Driving Range</button>
+              </div>
+
+              <div class="control-pill compact">
+                <label for="rangeOrderSelect">Order</label>
+                <select id="rangeOrderSelect">
+                  <option value="bag">Bag Order</option>
+                  <option value="carry-desc">Longest → Shortest</option>
+                  <option value="carry-asc">Shortest → Longest</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="toolbar-group">
+              <label class="toggle-check">
+                <input type="checkbox" id="rangeShowOverlaps" checked />
+                <span>Highlight Overlaps</span>
+              </label>
+              <label class="toggle-check">
+                <input type="checkbox" id="rangeShowShots" checked />
+                <span>Show Shot Dots</span>
+              </label>
+            </div>
+          </div>
+
+          <!-- Club Quick Filters & Individual Visibility Pills -->
+          <div class="club-filter-bar">
+            <div class="preset-btns" id="rangePresetBtns">
+              <button class="chip-btn active" data-preset="all">All Clubs</button>
+              <button class="chip-btn" data-preset="woods">Woods</button>
+              <button class="chip-btn" data-preset="long-irons">Long Irons</button>
+              <button class="chip-btn" data-preset="mid-irons">Mid Irons</button>
+              <button class="chip-btn" data-preset="wedges">Wedges</button>
+              <button class="chip-btn warn" data-preset="overlaps">Overlapping Only</button>
+            </div>
+            <div class="club-toggles" id="rangeClubToggles"></div>
+          </div>
+
+          <!-- Main Driving Range SVG -->
+          <div class="range-svg-container" id="rangeSvgContainer"></div>
+
+          <div class="range-legend">
+            <span><i class="swatch-pill"></i> Playing Window (Min–Max)</span>
+            <span><i class="swatch-iqr"></i> Core 50% (IQR)</span>
+            <span><i class="swatch-diamond"></i> Cleaned Avg Carry</span>
+            <span><i class="swatch-shot"></i> Kept Shot</span>
+            <span><i class="swatch-overlap"></i> Window Overlap</span>
+            <span class="legend-tip">Click any club on the range to inspect it on its own green</span>
+          </div>
+        </div>
+
+        <!-- Adjacent Pair Gapping & Overlap Breakdown -->
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <h2>Club-to-Club Gapping &amp; Overlap Breakdown</h2>
+              <p class="card-sub">Checks every adjacent club pair for carry window overlaps (shorter club Max &gt; longer club Min) and spacing.</p>
+            </div>
+          </div>
+          <div class="pairs-grid" id="rangePairsGrid"></div>
+        </div>
+      </section>
+
+      <!-- VIEW 2: ALL GREENS (EACH CLUB SEPARATELY) -->
+      <section class="view-section" id="view-all-greens">
+        <div class="card">
+          <div class="toolbar">
+            <div>
+              <h2>Every Club Placed on Its Own Green</h2>
+              <p class="card-sub">Each card centers your club's cleaned average carry at the pin. Click any green to open the full inspector &amp; shot editor.</p>
+            </div>
+
+            <div class="toolbar-group">
+              <div class="control-pill compact">
+                <label for="allGreensDepth">Green Depth</label>
+                <select id="allGreensDepth">
+                  <option value="20">20 yds (Small)</option>
+                  <option value="25">25 yds (Compact)</option>
+                  <option value="30" selected>30 yds (Standard)</option>
+                  <option value="35">35 yds (Deep)</option>
+                  <option value="40">40 yds (Large)</option>
+                </select>
+              </div>
+              <div class="segmented" id="allGreensPinSeg" role="group" aria-label="Pin Position">
+                <button class="seg-btn" data-pin="front">Front Pin</button>
+                <button class="seg-btn active" data-pin="middle">Middle Pin</button>
+                <button class="seg-btn" data-pin="back">Back Pin</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="all-greens-grid" id="allGreensGrid"></div>
+        </div>
+      </section>
+
+      <!-- VIEW 3: GREEN INSPECTOR & BAG MANAGER -->
+      <section class="view-section" id="view-inspector">
+        <div class="inspector-layout">
+          <!-- Left: Bag Gapping Table & Shot Editor -->
+          <div class="card bag-card">
+            <div class="card-head">
+              <div>
+                <h2>Bag Gapping &amp; Shot Log</h2>
+                <p class="card-sub">Select a club to inspect its green dispersion and log or edit carry yardages.</p>
+              </div>
+              <div class="head-actions">
+                <button class="btn small" id="sortBagBtn" title="Sort clubs by Cleaned Avg Carry (longest to shortest)">Sort by Carry</button>
+                <button class="btn small" id="blankBagBtn" title="Start with a clean 13-club template for a new golfer">Blank Bag</button>
+                <button class="btn small" id="loadSampleBtn">Reset Sheet Data</button>
+                <button class="btn small danger" id="clearShotsBtn">Clear Shots</button>
+              </div>
+            </div>
+
+            <div class="table-wrap">
+              <table class="bag-table">
+                <thead>
+                  <tr>
+                    <th>Club</th>
+                    <th>Avg</th>
+                    <th>Min–Max</th>
+                    <th>Spread</th>
+                    <th>Short / Long</th>
+                    <th>Gap / Overlap</th>
+                    <th>Shots</th>
+                    <th class="col-actions">Actions</th>
+                  </tr>
+                </thead>
+                <tbody id="bagTableBody"></tbody>
+              </table>
+            </div>
+
+            <!-- Inline Shot Editor for Selected Club -->
+            <div class="shot-editor" id="shotEditor">
+              <div class="editor-head">
+                <div>
+                  <h3>Edit Carry Distances — <span id="editorClubName"></span></h3>
+                  <p class="editor-sub">Add a single shot or paste carry numbers separated by commas, spaces, or new lines.</p>
+                </div>
+                <button class="btn small" id="editSelectedClubBtn">Edit Club</button>
+              </div>
+
+              <form class="quick-add-row" id="quickAddForm">
+                <input type="number" step="0.1" min="10" max="450" id="quickShotInput" placeholder="Quick add carry (e.g. 164.5)" />
+                <button type="submit" class="btn primary small">+ Add Shot</button>
+              </form>
+
+              <textarea id="bulkShotTextarea" rows="3" placeholder="e.g. 162, 165, 141, 164, 168, 163, 179, 165"></textarea>
+
+              <div class="chips-header">
+                <span class="chips-lbl">Recorded Shots (click any chip to remove)</span>
+                <span class="chips-legend">
+                  <span class="chip-sample kept">Kept</span>
+                  <span class="chip-sample outlier">Excluded Outlier</span>
+                </span>
+              </div>
+              <div class="shot-chips" id="shotChipsContainer"></div>
+            </div>
+          </div>
+
+          <!-- Right: Detailed Single-Club Green Visualizer -->
+          <div class="card green-inspector-card">
+            <div class="inspector-green-head">
+              <div>
+                <div class="inspector-title-row">
+                  <span class="club-pill large" id="inspectorClubPill">7i</span>
+                  <h2 id="inspectorClubTitle">TaylorMade R9 7 Iron</h2>
+                </div>
+                <p class="card-sub" id="inspectorClubSubtitle">30-yd Target Green · Middle Pin</p>
+              </div>
+              <div class="club-nav-arrows">
+                <button class="btn icon-btn" id="prevClubBtn" title="Previous club">▲</button>
+                <button class="btn icon-btn" id="nextClubBtn" title="Next club">▼</button>
+              </div>
+            </div>
+
+            <!-- Green Controls -->
+            <div class="inspector-controls">
+              <div class="control-pill compact">
+                <label for="inspectorGreenDepth">Green</label>
+                <select id="inspectorGreenDepth">
+                  <option value="20">20y</option>
+                  <option value="25">25y</option>
+                  <option value="30" selected>30y</option>
+                  <option value="35">35y</option>
+                  <option value="40">40y</option>
+                </select>
+              </div>
+              <div class="segmented small" id="inspectorPinSeg">
+                <button class="seg-btn" data-pin="front">Front</button>
+                <button class="seg-btn active" data-pin="middle">Mid</button>
+                <button class="seg-btn" data-pin="back">Back</button>
+              </div>
+              <label class="toggle-check compact">
+                <input type="checkbox" id="showOutliersToggle" checked />
+                <span>Outliers</span>
+              </label>
+            </div>
+
+            <!-- Metrics Strip -->
+            <div class="metrics-grid">
+              <div class="metric-tile">
+                <span class="lbl">Playing Min</span>
+                <strong class="val short-val" id="mMin">—</strong>
+                <span class="sub" id="mShortDev">—</span>
+              </div>
+              <div class="metric-tile highlight">
+                <span class="lbl">Cleaned Avg</span>
+                <strong class="val avg-val" id="mAvg">—</strong>
+                <span class="sub" id="mMedian">Median: —</span>
+              </div>
+              <div class="metric-tile">
+                <span class="lbl">Playing Max</span>
+                <strong class="val long-val" id="mMax">—</strong>
+                <span class="sub" id="mLongDev">—</span>
+              </div>
+              <div class="metric-tile">
+                <span class="lbl">Green Hit %</span>
+                <strong class="val" id="mGreenHit">—</strong>
+                <span class="sub" id="mGreenBreakdown">—</span>
+              </div>
+            </div>
+
+            <div class="detailed-svg-wrap" id="detailedGreenSvgWrap"></div>
+
+            <div class="green-legend">
+              <span><i class="swatch-band"></i> Playing Window</span>
+              <span><i class="swatch-iqr"></i> Core 50% (IQR)</span>
+              <span><i class="swatch-pin"></i> Cleaned Avg (Pin)</span>
+              <span><i class="swatch-shot"></i> Kept Shot</span>
+              <span><i class="swatch-outlier"></i> Excluded Outlier</span>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Hover Tooltip for Driving Range -->
+  <div class="floating-tooltip hidden" id="rangeTooltip"></div>
+
+  <!-- Toast Notification -->
+  <div class="toast hidden" id="toast"></div>
+
+  <!-- MODAL: Import from Google Sheets / CSV -->
+  <div class="modal-backdrop hidden" id="importModal" role="dialog" aria-modal="true" aria-labelledby="importModalTitle">
+    <div class="modal-panel large">
+      <div class="modal-head">
+        <div>
+          <h2 id="importModalTitle">Import from Google Sheets or CSV</h2>
+          <p class="card-sub">Copy cells directly from Google Sheets and paste below, or upload a <code>.csv</code> / <code>.tsv</code> / <code>.json</code> file.</p>
+        </div>
+        <button class="btn icon-btn" data-close-modal="importModal" aria-label="Close">✕</button>
+      </div>
+
+      <div class="modal-body">
+        <div class="import-dropzone" id="importDropzone">
+          <input type="file" id="importFileInput" accept=".csv,.tsv,.txt,.json" hidden />
+          <div class="drop-copy">
+            <strong>Drop a CSV / TSV / JSON file here</strong> or
+            <button type="button" class="link-btn" id="browseFileBtn">browse your computer</button>
+            <div class="drop-hints">Supports Google Sheets columns (1 club per column), rows (1 club per row), or TrackMan CSV exports (Club + Carry columns).</div>
+          </div>
+        </div>
+
+        <label class="field-label" for="importPasteArea">Or paste cells directly from Google Sheets (Cmd+C → Cmd+V):</label>
+        <textarea id="importPasteArea" rows="6" placeholder="Driver&#9;7 Iron&#9;PW&#10;268&#9;164&#9;127&#10;272&#9;166&#9;129&#10;265&#9;162&#9;125"></textarea>
+
+        <div class="import-options">
+          <span class="field-label">Import mode:</span>
+          <label class="radio-opt"><input type="radio" name="importMode" value="replace-shots" checked /> Update matched clubs &amp; add new</label>
+          <label class="radio-opt"><input type="radio" name="importMode" value="append-shots" /> Append shots to matched clubs</label>
+          <label class="radio-opt"><input type="radio" name="importMode" value="replace-bag" /> Replace entire bag</label>
+        </div>
+
+        <div class="import-preview" id="importPreview">
+          <div class="preview-empty">Paste Google Sheets data or choose a CSV file to preview detected clubs &amp; shots.</div>
+        </div>
+      </div>
+
+      <div class="modal-foot">
+        <button class="btn ghost" data-close-modal="importModal">Cancel</button>
+        <button class="btn primary" id="confirmImportBtn" disabled>Import Data</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: Add / Edit Club -->
+  <div class="modal-backdrop hidden" id="clubModal" role="dialog" aria-modal="true" aria-labelledby="clubModalTitle">
+    <div class="modal-panel">
+      <div class="modal-head">
+        <h2 id="clubModalTitle">Add Club</h2>
+        <button class="btn icon-btn" data-close-modal="clubModal" aria-label="Close">✕</button>
+      </div>
+      <form id="clubForm" class="modal-body">
+        <input type="hidden" id="clubFormId" />
+
+        <div class="form-row">
+          <label class="field-label" for="clubFormName">Club Name</label>
+          <input type="text" id="clubFormName" required placeholder="e.g. Titleist Vokey 56° Wedge" />
+        </div>
+
+        <div class="form-grid-2">
+          <div class="form-row">
+            <label class="field-label" for="clubFormShort">Short Tag</label>
+            <input type="text" id="clubFormShort" maxlength="6" required placeholder="e.g. 56°" />
+          </div>
+          <div class="form-row">
+            <label class="field-label" for="clubFormCategory">Category</label>
+            <select id="clubFormCategory">
+              <option value="woods">Woods &amp; Hybrids</option>
+              <option value="long-irons">Long Irons</option>
+              <option value="mid-irons">Mid &amp; Short Irons</option>
+              <option value="wedges">Wedges</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="form-row">
+          <label class="field-label">Club Color</label>
+          <div class="color-swatches" id="clubColorSwatches"></div>
+        </div>
+
+        <div class="modal-foot space-between">
+          <button type="button" class="btn danger hidden" id="deleteClubBtn">Delete Club</button>
+          <div class="foot-right">
+            <button type="button" class="btn ghost" data-close-modal="clubModal">Cancel</button>
+            <button type="submit" class="btn primary" id="saveClubBtn">Save Club</button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: Cloud Account & Sign In -->
+  <div class="modal-backdrop hidden" id="authModal" role="dialog" aria-modal="true" aria-labelledby="authModalTitle">
+    <div class="modal-panel">
+      <div class="modal-head">
+        <div>
+          <h2 id="authModalTitle">Cloud Sync &amp; Account</h2>
+          <p class="card-sub" id="authModalSub">Sign in to sync your clubs &amp; distances across phone, tablet, and desktop.</p>
+        </div>
+        <button class="btn icon-btn" data-close-modal="authModal" aria-label="Close">✕</button>
+      </div>
+
+      <div class="modal-body">
+        <!-- Shown when Firebase config still has placeholders -->
+        <div class="setup-notice hidden" id="firebaseSetupNotice">
+          <strong>Firebase not connected yet (Local Mode active)</strong>
+          <p>Everything already works and saves in this browser. To sync across devices and let friends sign in to their own bags:</p>
+          <ol>
+            <li>Create a Firebase project and enable <strong>Authentication</strong> (Google &amp; Email) + <strong>Cloud Firestore</strong>.</li>
+            <li>Paste your <code>firebaseConfig</code> into <code>js/firebase-config.js</code>.</li>
+            <li>Push to GitHub — your site auto-deploys to Firebase Hosting!</li>
+          </ol>
+          <p class="setup-hint">See <code>DEPLOY.md</code> in the project folder for the full 5-minute walkthrough.</p>
+        </div>
+
+        <!-- Signed-Out Auth Panel -->
+        <div id="authSignedOutPanel">
+          <button type="button" class="btn google-btn" id="googleSignInBtn">
+            <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+              <path fill="#4285F4" d="M23.5 12.3c0-.8-.1-1.6-.2-2.3H12v4.5h6.5c-.3 1.5-1.1 2.7-2.4 3.6v3h3.8c2.2-2.1 3.6-5.1 3.6-8.8z"/>
+              <path fill="#34A853" d="M12 24c3.2 0 6-1.1 8-3l-3.8-3c-1.1.7-2.5 1.2-4.2 1.2-3.2 0-6-2.2-7-5.1H1.1v3.1C3.1 21.2 7.2 24 12 24z"/>
+              <path fill="#FBBC05" d="M5 14.1c-.2-.7-.4-1.4-.4-2.1s.1-1.4.4-2.1V6.8H1.1C.4 8.3 0 10.1 0 12s.4 3.7 1.1 5.2l3.9-3.1z"/>
+              <path fill="#EA4335" d="M12 4.8c1.8 0 3.4.6 4.6 1.8l3.5-3.5C18 1.1 15.2 0 12 0 7.2 0 3.1 2.8 1.1 6.8L5 9.9c1-2.9 3.8-5.1 7-5.1z"/>
+            </svg>
+            Continue with Google
+          </button>
+
+          <div class="auth-divider"><span>or use email</span></div>
+
+          <div class="segmented small auth-mode-seg" id="authModeSeg">
+            <button type="button" class="seg-btn active" data-auth-mode="signin">Sign In</button>
+            <button type="button" class="seg-btn" data-auth-mode="signup">Create Account</button>
+          </div>
+
+          <form id="emailAuthForm" class="auth-form">
+            <div class="form-row hidden" id="authNameRow">
+              <label class="field-label" for="authNameInput">Your Name (optional)</label>
+              <input type="text" id="authNameInput" placeholder="e.g. Alex" autocomplete="name" />
+            </div>
+            <div class="form-row">
+              <label class="field-label" for="authEmailInput">Email</label>
+              <input type="email" id="authEmailInput" required placeholder="you@example.com" autocomplete="email" />
+            </div>
+            <div class="form-row">
+              <label class="field-label" for="authPassInput">Password</label>
+              <input type="password" id="authPassInput" required minlength="6" placeholder="At least 6 characters" autocomplete="current-password" />
+            </div>
+            <div class="auth-error hidden" id="authErrorMsg"></div>
+            <button type="submit" class="btn primary full-w" id="emailAuthSubmitBtn">Sign In</button>
+            <button type="button" class="link-btn small-link" id="forgotPassBtn">Forgot password?</button>
+          </form>
+        </div>
+
+        <!-- Signed-In Account Panel -->
+        <div class="hidden" id="authSignedInPanel">
+          <div class="account-profile-card">
+            <div class="avatar-circle" id="accountAvatar">G</div>
+            <div class="account-meta">
+              <strong id="accountName">Golfer</strong>
+              <span id="accountEmail">email@example.com</span>
+              <span class="sync-status-text" id="accountSyncText">Synced to Cloud Firestore</span>
+            </div>
+          </div>
+          <p class="card-sub">Your clubs and carry shots automatically sync in real time across every device where you sign in. Anyone else who opens FairwayLab gets their own separate bag.</p>
+          <div class="account-actions">
+            <button type="button" class="btn" id="accountBlankBagBtn">Start Blank 13-Club Bag</button>
+            <button type="button" class="btn danger" id="signOutBtn">Sign Out</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: Share App or Bag -->
+  <div class="modal-backdrop hidden" id="shareModal" role="dialog" aria-modal="true" aria-labelledby="shareModalTitle">
+    <div class="modal-panel">
+      <div class="modal-head">
+        <div>
+          <h2 id="shareModalTitle">Share FairwayLab</h2>
+          <p class="card-sub">Let friends use the app for their own bag, or share a read-only view of your yardages.</p>
+        </div>
+        <button class="btn icon-btn" data-close-modal="shareModal" aria-label="Close">✕</button>
+      </div>
+
+      <div class="modal-body">
+        <div class="share-box">
+          <h3>1. Share the App (Friends Edit Their Own Clubs)</h3>
+          <p class="card-sub">Anyone who opens this link gets their own customizable bag (saved locally or synced to their own free account).</p>
+          <div class="copy-row">
+            <input type="text" id="shareAppUrlInput" readonly />
+            <button type="button" class="btn primary small" id="copyAppUrlBtn">Copy Link</button>
+          </div>
+        </div>
+
+        <div class="share-box">
+          <h3>2. Share a Read-Only Snapshot of My Bag</h3>
+          <p class="card-sub">Publishes a live view-only link of your Driving Range &amp; Greens so friends or a coach can inspect your numbers without editing them.</p>
+          <div class="copy-row hidden" id="sharedSnapshotRow">
+            <input type="text" id="shareBagUrlInput" readonly />
+            <button type="button" class="btn primary small" id="copyBagUrlBtn">Copy</button>
+          </div>
+          <button type="button" class="btn" id="publishShareBtn">Publish / Update My Share Link</button>
+          <span class="card-sub hidden" id="shareNeedsAuthHint">Sign in with Cloud Sync first to publish a live snapshot link.</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>

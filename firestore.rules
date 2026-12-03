@@ -1,0 +1,213 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model
+// ===============================================================
+//
+// This security rules file assumes the following data structures
+// for the FairwayLab golf yardage tracking web app (`js/cloud.js`):
+//
+// 1. Document: users/{userId}/bags/default
+//    Access: Private — strictly owner-only (read, create, update, delete)
+//    Fields:
+//      - clubs: list (required, max 30 club maps)
+//          Each club map:
+//            - id: string (required, 1..64 chars)
+//            - shortName: string (required, 1..16 chars)
+//            - name: string (required, 1..100 chars)
+//            - category: string (required, one of 'woods', 'long-irons', 'mid-irons', 'wedges')
+//            - color: string (required, 4..20 chars)
+//            - visible: bool (required)
+//            - shots: list (required, max 500 numeric carry values)
+//      - settings: map (required, allowed keys only)
+//            - outlierMode: string (optional, 'iqr_15' | 'iqr_10' | 'none')
+//            - greenDepth: number (optional, 10..100)
+//            - pinPosition: string (optional, 'front' | 'middle' | 'back')
+//            - showOutliersOnGreen: bool (optional)
+//            - rangeLayout: string (optional, 'lanes' | 'field')
+//            - rangeShowShots: bool (optional)
+//            - rangeShowOverlaps: bool (optional)
+//            - rangeOrder: string (optional, 'bag' | 'carry-desc' | 'carry-asc')
+//      - updatedAt: timestamp (required, must equal serverTimestamp() / request.time)
+//
+// 2. Collection: sharedBags/{shareId}
+//    Document ID: 'bag-' + lowercase first 10 chars of owner's Firebase UID
+//    Access: Public direct-link `get` only (`list` explicitly denied to prevent
+//            enumeration); authenticated owner-only create, update, and delete.
+//    Fields:
+//      - ownerUid: string (required, immutable, must equal request.auth.uid)
+//      - ownerName: string (required, 1..80 chars, public display label only — no PII)
+//      - clubs: list (required, max 30 club maps — same schema as above)
+//      - settings: map (required, same schema as above)
+//      - updatedAt: timestamp (required, must equal serverTimestamp() / request.time)
+//
+// All other paths are explicitly denied by default.
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    // Check if the user is authenticated
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    // Check if the authenticated user matches the given userId
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    // Check if the authenticated user owns an existing sharedBag document
+    function isSharedBagOwner() {
+      return isAuthenticated() && resource.data.ownerUid == request.auth.uid;
+    }
+
+    // Verify ownerUid matches the authenticated user on create
+    function uidUnchanged() {
+      return request.resource.data.ownerUid is string
+        && request.resource.data.ownerUid == request.auth.uid;
+    }
+
+    // Ensure ownerUid is immutable on update
+    function uidNotModified() {
+      return request.resource.data.ownerUid == resource.data.ownerUid
+        && areImmutableFieldsUnchanged(['ownerUid']);
+    }
+
+    // Deterministic shareId derived from the user's UID ('bag-' + uid.slice(0, 10).toLowerCase())
+    // Prevents spam creation of arbitrary sharedBags docs and shareId squatting.
+    function expectedShareId(uid) {
+      return uid.size() >= 10
+        ? 'bag-' + uid[0:10].lower()
+        : 'bag-' + uid.lower();
+    }
+
+    // Validate required top-level fields exist
+    function hasRequiredFields(data, fields) {
+      return data.keys().hasAll(fields);
+    }
+
+    // Validate document contains only allowed top-level fields
+    function hasOnlyAllowedFields(data, fields) {
+      return data.keys().hasOnly(fields);
+    }
+
+    // Validate immutable fields have not changed on update
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    // ===============================================================
+    // Domain Validators (Used in BOTH create and update)
+    // ===============================================================
+
+    // Validate an individual club object inside the `clubs` list
+    function isValidClub(club) {
+      return club is map
+        && club.keys().hasAll(['id', 'shortName', 'name', 'category', 'color', 'visible', 'shots'])
+        && club.keys().hasOnly(['id', 'shortName', 'name', 'category', 'color', 'visible', 'shots'])
+        && club.id is string && club.id.size() >= 1 && club.id.size() <= 64
+        && club.shortName is string && club.shortName.size() >= 1 && club.shortName.size() <= 16
+        && club.name is string && club.name.size() >= 1 && club.name.size() <= 100
+        && club.category in ['woods', 'long-irons', 'mid-irons', 'wedges']
+        && club.color is string && club.color.size() >= 4 && club.color.size() <= 20
+        && club.visible is bool
+        && club.shots is list && club.shots.size() <= 500;
+    }
+
+    // Validate the clubs array bounds and boundary elements.
+    // Note: Firestore Rules CEL does not support loops over variable-length lists,
+    // and unrolling full checks across 30 items would exceed the 1,000-expression limit.
+    // We enforce the max list length (<= 30) and validate the first and last entries when present.
+    function isValidClubsList(clubs) {
+      return clubs is list
+        && clubs.size() <= 30
+        && (clubs.size() == 0
+            || (isValidClub(clubs[0]) && isValidClub(clubs[clubs.size() - 1])));
+    }
+
+    // Validate the settings map (strict allowlist of 8 keys; no unbounded strings)
+    function isValidSettings(settings) {
+      return settings is map
+        && settings.keys().hasOnly([
+          'outlierMode',
+          'greenDepth',
+          'pinPosition',
+          'showOutliersOnGreen',
+          'rangeLayout',
+          'rangeShowShots',
+          'rangeShowOverlaps',
+          'rangeOrder'
+        ])
+        && (!('outlierMode' in settings) || settings.outlierMode in ['iqr_15', 'iqr_10', 'none'])
+        && (!('greenDepth' in settings) || (settings.greenDepth is number && settings.greenDepth >= 10 && settings.greenDepth <= 100))
+        && (!('pinPosition' in settings) || settings.pinPosition in ['front', 'middle', 'back'])
+        && (!('showOutliersOnGreen' in settings) || settings.showOutliersOnGreen is bool)
+        && (!('rangeLayout' in settings) || settings.rangeLayout in ['lanes', 'field'])
+        && (!('rangeShowShots' in settings) || settings.rangeShowShots is bool)
+        && (!('rangeShowOverlaps' in settings) || settings.rangeShowOverlaps is bool)
+        && (!('rangeOrder' in settings) || settings.rangeOrder in ['bag', 'carry-desc', 'carry-asc']);
+    }
+
+    // Validate private user bag document: users/{userId}/bags/default
+    function isValidUserBag(data) {
+      return hasRequiredFields(data, ['clubs', 'settings', 'updatedAt'])
+        && hasOnlyAllowedFields(data, ['clubs', 'settings', 'updatedAt'])
+        && isValidClubsList(data.clubs)
+        && isValidSettings(data.settings)
+        && data.updatedAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    // Validate public read-only snapshot document: sharedBags/{shareId}
+    function isValidSharedBag(data) {
+      return hasRequiredFields(data, ['ownerUid', 'ownerName', 'clubs', 'settings', 'updatedAt'])
+        && hasOnlyAllowedFields(data, ['ownerUid', 'ownerName', 'clubs', 'settings', 'updatedAt'])
+        && data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128
+        && data.ownerName is string && data.ownerName.size() >= 1 && data.ownerName.size() <= 80
+        && isValidClubsList(data.clubs)
+        && isValidSettings(data.settings)
+        && data.updatedAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    // 1. Private user bag & settings (`users/{userId}/bags/default`)
+    // Strictly scoped to the `default` document — no wildcard subcollection writes allowed.
+    match /users/{userId}/bags/default {
+      allow read: if isOwner(userId);
+      allow create: if isOwner(userId) && isValidUserBag(request.resource.data);
+      allow update: if isOwner(userId) && isValidUserBag(request.resource.data);
+      allow delete: if isOwner(userId);
+    }
+
+    // 2. Public read-only shared bag snapshots (`sharedBags/{shareId}`)
+    // Direct-link `get` only (`list` denied so strangers cannot enumerate all shared bags).
+    // Only the signed-in owner may create (at their deterministic shareId), update, or delete.
+    match /sharedBags/{shareId} {
+      allow get: if true;
+      allow list: if false;
+      allow create: if isAuthenticated()
+                    && shareId == expectedShareId(request.auth.uid)
+                    && uidUnchanged()
+                    && isValidSharedBag(request.resource.data);
+      allow update: if isSharedBagOwner()
+                    && uidNotModified()
+                    && isValidSharedBag(request.resource.data);
+      allow delete: if isSharedBagOwner();
+    }
+
+    // 3. Explicit default deny for all other collections and documents
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
