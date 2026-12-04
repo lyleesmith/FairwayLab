@@ -79,7 +79,7 @@ function isLikelyClubName(val) {
 /**
  * Normalize a club label to match against existing clubs in the user's bag.
  */
-function canonicalClubKey(name) {
+export function canonicalClubKey(name) {
   const s = String(name || '')
     .toLowerCase()
     .replace(/°|deg|degrees/g, '')

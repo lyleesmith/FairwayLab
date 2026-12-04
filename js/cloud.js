@@ -1,8 +1,8 @@
 // Firebase Auth + Cloud Firestore real-time sync (zero-build ESM via Google CDN)
 import { FIREBASE_CONFIG, isFirebaseConfigured } from './firebase-config.js';
 
-const SDK_VERSION = '11.3.1';
-const CDN_BASE = `https://www.gstatic.com/firebasejs/${SDK_VERSION}`;
+export const SDK_VERSION = '13.4.0';
+export const CDN_BASE = `https://www.gstatic.com/firebasejs/${SDK_VERSION}`;
 
 let sdk = null;
 let app = null;
@@ -10,6 +10,10 @@ let auth = null;
 let db = null;
 let unsubscribeBag = null;
 let saveTimer = null;
+
+export function getFirebaseApp() {
+  return app;
+}
 
 /**
  * Dynamically load Firebase v11 modular SDK only when config is present.

@@ -361,34 +361,87 @@
     <div class="modal-panel large">
       <div class="modal-head">
         <div>
-          <h2 id="importModalTitle">Import from Google Sheets or CSV</h2>
-          <p class="card-sub">Copy cells directly from Google Sheets and paste below, or upload a <code>.csv</code> / <code>.tsv</code> / <code>.json</code> file.</p>
+          <h2 id="importModalTitle">Import Shots</h2>
+          <p class="card-sub">Scan TrackMan Map My Bag screenshots with Firebase AI (filtered by date), or paste/upload Google Sheets &amp; CSV.</p>
         </div>
         <button class="btn icon-btn" data-close-modal="importModal" aria-label="Close">✕</button>
       </div>
 
       <div class="modal-body">
-        <div class="import-dropzone" id="importDropzone">
-          <input type="file" id="importFileInput" accept=".csv,.tsv,.txt,.json" hidden />
-          <div class="drop-copy">
-            <strong>Drop a CSV / TSV / JSON file here</strong> or
-            <button type="button" class="link-btn" id="browseFileBtn">browse your computer</button>
-            <div class="drop-hints">Supports Google Sheets columns (1 club per column), rows (1 club per row), or TrackMan CSV exports (Club + Carry columns).</div>
+        <div class="segmented small import-source-seg" id="importSourceSeg">
+          <button type="button" class="seg-btn active" data-import-source="screenshot">TrackMan Screenshot (AI)</button>
+          <button type="button" class="seg-btn" data-import-source="spreadsheet">Spreadsheet / CSV / JSON</button>
+        </div>
+
+        <!-- PANE 1: TRACKMAN SCREENSHOT (FIREBASE AI LOGIC) -->
+        <div id="importScreenshotPane" class="import-pane">
+          <div class="import-dropzone" id="shotImgDropzone">
+            <input type="file" id="shotImgInput" accept="image/*" multiple hidden />
+            <div class="drop-copy">
+              <strong>Drop TrackMan screenshots here</strong> or
+              <button type="button" class="link-btn" id="browseShotImgBtn">choose photos / files</button>
+              <div class="drop-hints">Reads TrackMan Map My Bag &amp; Shot History screenshots — extracts <strong>Carry only</strong> (ignores Total &amp; Averages) and lets you pick which date to import.</div>
+            </div>
+          </div>
+
+          <div class="shot-img-bar hidden" id="shotImgBar">
+            <div class="shot-img-thumbs" id="shotImgThumbs"></div>
+            <div class="shot-img-actions">
+              <label class="target-date-label">
+                <span>Pre-filter date (optional):</span>
+                <input type="date" id="shotTargetDateInput" />
+                <button type="button" class="btn ghost small" id="clearTargetDateBtn">Any</button>
+              </label>
+              <div class="shot-img-btns">
+                <button type="button" class="btn ghost small" id="clearShotImgsBtn">Clear</button>
+                <button type="button" class="btn primary small" id="scanShotsBtn">Scan Screenshots with AI</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="shot-scan-status hidden" id="shotScanStatus"></div>
+
+          <div class="shot-date-filter hidden" id="shotDateFilterBar">
+            <div class="shot-date-filter-head">
+              <span class="field-label">Filter by shot date (prevents duplicates):</span>
+              <div class="shot-date-quick">
+                <button type="button" class="link-btn" id="dateNewestBtn">Newest date only</button>
+                <span class="sep-dot">·</span>
+                <button type="button" class="link-btn" id="dateAllBtn">All dates</button>
+              </div>
+            </div>
+            <div class="shot-date-chips" id="shotDateChips"></div>
+            <label class="check-opt shot-dedupe-opt">
+              <input type="checkbox" id="shotSkipDupesChk" />
+              <span>Skip carry yardages that already exist in the matched club</span>
+            </label>
           </div>
         </div>
 
-        <label class="field-label" for="importPasteArea">Or paste cells directly from Google Sheets (Cmd+C → Cmd+V):</label>
-        <textarea id="importPasteArea" rows="6" placeholder="Driver&#9;7 Iron&#9;PW&#10;268&#9;164&#9;127&#10;272&#9;166&#9;129&#10;265&#9;162&#9;125"></textarea>
+        <!-- PANE 2: SPREADSHEET / CSV / JSON -->
+        <div id="importSpreadsheetPane" class="import-pane hidden">
+          <div class="import-dropzone" id="importDropzone">
+            <input type="file" id="importFileInput" accept=".csv,.tsv,.txt,.json" hidden />
+            <div class="drop-copy">
+              <strong>Drop a CSV / TSV / JSON file here</strong> or
+              <button type="button" class="link-btn" id="browseFileBtn">browse your computer</button>
+              <div class="drop-hints">Supports Google Sheets columns (1 club per column), rows (1 club per row), or TrackMan CSV exports (Club + Carry columns).</div>
+            </div>
+          </div>
+
+          <label class="field-label" for="importPasteArea">Or paste cells directly from Google Sheets (Cmd+C → Cmd+V):</label>
+          <textarea id="importPasteArea" rows="5" placeholder="Driver&#9;7 Iron&#9;PW&#10;268&#9;164&#9;127&#10;272&#9;166&#9;129&#10;265&#9;162&#9;125"></textarea>
+        </div>
 
         <div class="import-options">
           <span class="field-label">Import mode:</span>
-          <label class="radio-opt"><input type="radio" name="importMode" value="replace-shots" checked /> Update matched clubs &amp; add new</label>
-          <label class="radio-opt"><input type="radio" name="importMode" value="append-shots" /> Append shots to matched clubs</label>
+          <label class="radio-opt"><input type="radio" name="importMode" value="append-shots" checked /> Append shots to matched clubs</label>
+          <label class="radio-opt"><input type="radio" name="importMode" value="replace-shots" /> Replace shots in matched clubs</label>
           <label class="radio-opt"><input type="radio" name="importMode" value="replace-bag" /> Replace entire bag</label>
         </div>
 
         <div class="import-preview" id="importPreview">
-          <div class="preview-empty">Paste Google Sheets data or choose a CSV file to preview detected clubs &amp; shots.</div>
+          <div class="preview-empty">Choose 1 or more TrackMan screenshots and click Scan to extract Carry yardages by date.</div>
         </div>
       </div>
 

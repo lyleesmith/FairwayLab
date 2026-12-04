@@ -35,13 +35,23 @@ import {
   parseSpreadsheetData,
 } from './importer.js';
 import { renderDrivingRange } from './rangeView.js';
+import {
+  formatAiScanError,
+  formatReadableDate,
+  scanTrackManScreenshots,
+} from './screenshotImporter.js';
 import { analyzeBagGapping, analyzeShots, computeGreenMetrics } from './stats.js';
 
 const state = loadState();
 let activeTab = 'range'; // 'range' | 'all-greens' | 'inspector'
 let selectedClubId = state.clubs[7]?.id || state.clubs[0]?.id || null;
 let activeRangePreset = 'all';
-let pendingImport = null; // { entries, isJsonBackup, rawJsonState }
+let pendingImport = null; // { entries, isJsonBackup, rawJsonState, isScreenshot }
+let importSource = 'screenshot'; // 'screenshot' | 'spreadsheet'
+let queuedShotFiles = []; // [{ file, url }]
+let scannedShotData = null; // { groups, dates, modelUsed, fileCount }
+let selectedScanDates = new Set();
+let removedScanShotIds = new Set();
 let selectedModalColor = CLUB_COLORS[0];
 let toastTimer = null;
 
@@ -474,14 +484,387 @@ function renderAll(options = {}) {
 /* ===========================
    IMPORT MODAL LOGIC
    =========================== */
+function clearQueuedShotImages() {
+  queuedShotFiles.forEach((item) => {
+    try {
+      URL.revokeObjectURL(item.url);
+    } catch {}
+  });
+  queuedShotFiles = [];
+  scannedShotData = null;
+  selectedScanDates = new Set();
+  removedScanShotIds = new Set();
+  document.getElementById('shotImgInput').value = '';
+  document.getElementById('shotImgThumbs').innerHTML = '';
+  document.getElementById('shotImgBar').classList.add('hidden');
+  document.getElementById('shotDateFilterBar').classList.add('hidden');
+  setShotScanStatus('');
+}
+
+function setShotScanStatus(msg, kind = 'info') {
+  const el = document.getElementById('shotScanStatus');
+  if (!el) return;
+  if (!msg) {
+    el.classList.add('hidden');
+    el.textContent = '';
+    el.className = 'shot-scan-status hidden';
+    return;
+  }
+  el.textContent = msg;
+  el.className = `shot-scan-status ${kind}`;
+}
+
+function setImportModeRadio(modeValue) {
+  const radio = document.querySelector(`input[name="importMode"][value="${modeValue}"]`);
+  if (radio) radio.checked = true;
+}
+
+function setImportSource(source) {
+  importSource = source === 'spreadsheet' ? 'spreadsheet' : 'screenshot';
+  document.querySelectorAll('#importSourceSeg .seg-btn').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.importSource === importSource);
+  });
+  document.getElementById('importScreenshotPane').classList.toggle('hidden', importSource !== 'screenshot');
+  document.getElementById('importSpreadsheetPane').classList.toggle('hidden', importSource !== 'spreadsheet');
+
+  if (importSource === 'screenshot') {
+    setImportModeRadio('append-shots');
+    renderScreenshotPreview();
+  } else {
+    setImportModeRadio('replace-shots');
+    updateImportPreview(document.getElementById('importPasteArea').value);
+  }
+}
+
 function openImportModal() {
   pendingImport = null;
+  clearQueuedShotImages();
+  document.getElementById('shotTargetDateInput').value = '';
+  document.getElementById('shotSkipDupesChk').checked = false;
   document.getElementById('importPasteArea').value = '';
   document.getElementById('importFileInput').value = '';
-  document.getElementById('importPreview').innerHTML =
-    '<div class="preview-empty">Paste Google Sheets data or choose a CSV file to preview detected clubs &amp; shots.</div>';
+  setImportSource('screenshot');
   document.getElementById('confirmImportBtn').disabled = true;
   document.getElementById('importModal').classList.remove('hidden');
+}
+
+function renderShotThumbnails() {
+  const bar = document.getElementById('shotImgBar');
+  const wrap = document.getElementById('shotImgThumbs');
+  if (!queuedShotFiles.length) {
+    bar.classList.add('hidden');
+    wrap.innerHTML = '';
+    return;
+  }
+  bar.classList.remove('hidden');
+  wrap.innerHTML = queuedShotFiles
+    .map(
+      (item, idx) => `
+      <div class="shot-thumb-chip">
+        <img src="${item.url}" alt="${escapeHtml(item.file.name)}" />
+        <span title="${escapeHtml(item.file.name)}">${escapeHtml(item.file.name)}</span>
+        <button type="button" class="shot-thumb-remove" data-remove-thumb="${idx}" aria-label="Remove screenshot">✕</button>
+      </div>
+    `
+    )
+    .join('');
+
+  wrap.querySelectorAll('[data-remove-thumb]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const idx = Number(btn.dataset.removeThumb);
+      const removed = queuedShotFiles.splice(idx, 1)[0];
+      if (removed) {
+        try {
+          URL.revokeObjectURL(removed.url);
+        } catch {}
+      }
+      scannedShotData = null;
+      selectedScanDates = new Set();
+      removedScanShotIds = new Set();
+      document.getElementById('shotDateFilterBar').classList.add('hidden');
+      setShotScanStatus('');
+      renderShotThumbnails();
+      renderScreenshotPreview();
+    });
+  });
+}
+
+function addShotImageFiles(fileList) {
+  const imgs = Array.from(fileList || []).filter((f) => f && f.type.startsWith('image/'));
+  if (!imgs.length) {
+    showToast('Please select image screenshots (PNG, JPG, HEIC).');
+    return;
+  }
+  imgs.forEach((file) => {
+    queuedShotFiles.push({ file, url: URL.createObjectURL(file) });
+  });
+  scannedShotData = null;
+  selectedScanDates = new Set();
+  removedScanShotIds = new Set();
+  document.getElementById('shotDateFilterBar').classList.add('hidden');
+  setShotScanStatus('');
+  renderShotThumbnails();
+  renderScreenshotPreview();
+}
+
+function renderDateFilterChips() {
+  const bar = document.getElementById('shotDateFilterBar');
+  const chipsEl = document.getElementById('shotDateChips');
+  if (!scannedShotData || !scannedShotData.dates.length) {
+    bar.classList.add('hidden');
+    chipsEl.innerHTML = '';
+    return;
+  }
+  bar.classList.remove('hidden');
+  chipsEl.innerHTML = scannedShotData.dates
+    .map((d) => {
+      const active = selectedScanDates.has(d.dateISO);
+      return `
+        <button type="button" class="date-chip-btn${active ? ' active' : ''}" data-date-iso="${escapeHtml(d.dateISO)}">
+          <span>${active ? '✓' : '+'}</span>
+          <span>${escapeHtml(d.dateLabel)}</span>
+          <span class="date-count">(${d.count})</span>
+        </button>
+      `;
+    })
+    .join('');
+
+  chipsEl.querySelectorAll('[data-date-iso]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const iso = btn.dataset.dateIso;
+      if (selectedScanDates.has(iso)) selectedScanDates.delete(iso);
+      else selectedScanDates.add(iso);
+      document.getElementById('shotTargetDateInput').value =
+        selectedScanDates.size === 1 && !selectedScanDates.has('undated')
+          ? Array.from(selectedScanDates)[0]
+          : '';
+      renderDateFilterChips();
+      renderScreenshotPreview();
+    });
+  });
+}
+
+function computeDuplicateFlags(shots, existingClubShots) {
+  const counts = new Map();
+  (existingClubShots || []).forEach((v) => {
+    const key = Number(v).toFixed(1);
+    counts.set(key, (counts.get(key) || 0) + 1);
+  });
+  return shots.map((s) => {
+    const key = Number(s.carry).toFixed(1);
+    const rem = counts.get(key) || 0;
+    if (rem > 0) {
+      counts.set(key, rem - 1);
+      return { shot: s, isDupe: true };
+    }
+    return { shot: s, isDupe: false };
+  });
+}
+
+function renderScreenshotPreview() {
+  if (importSource !== 'screenshot') return;
+  const previewEl = document.getElementById('importPreview');
+  const confirmBtn = document.getElementById('confirmImportBtn');
+
+  if (!scannedShotData) {
+    pendingImport = null;
+    confirmBtn.disabled = true;
+    previewEl.innerHTML = queuedShotFiles.length
+      ? `<div class="preview-empty">${queuedShotFiles.length} screenshot${queuedShotFiles.length === 1 ? '' : 's'} ready. Click <strong>Scan Screenshots with AI</strong> above to read Carry yardages and dates.</div>`
+      : '<div class="preview-empty">Choose 1 or more TrackMan screenshots and click Scan to extract Carry yardages by date.</div>';
+    return;
+  }
+
+  const skipDupes = Boolean(document.getElementById('shotSkipDupesChk')?.checked);
+  const entries = [];
+  let totalIncluded = 0;
+  let totalExcludedByDate = 0;
+  let totalDupesSkipped = 0;
+
+  const cardsHtml = scannedShotData.groups
+    .map((group) => {
+      const activeShots = group.shots.filter((s) => !removedScanShotIds.has(s.id));
+      const dateFiltered = activeShots.filter((s) => selectedScanDates.has(s.dateISO));
+      totalExcludedByDate += activeShots.length - dateFiltered.length;
+
+      const matchedClub =
+        group.targetClubId && group.targetClubId !== '__new__'
+          ? state.clubs.find((c) => c.id === group.targetClubId)
+          : null;
+
+      const flagged = computeDuplicateFlags(dateFiltered, matchedClub ? matchedClub.shots : []);
+      const dupeCount = flagged.filter((f) => f.isDupe).length;
+      const finalFlagged = skipDupes ? flagged.filter((f) => !f.isDupe) : flagged;
+      if (skipDupes) totalDupesSkipped += dupeCount;
+
+      const carryValues = finalFlagged.map((f) => f.shot.carry);
+      totalIncluded += carryValues.length;
+
+      if (carryValues.length > 0) {
+        entries.push({
+          clubName: matchedClub ? matchedClub.name : group.newClubName,
+          shots: carryValues,
+        });
+      }
+
+      const st = analyzeShots(carryValues, state.settings.outlierMode);
+      const clubOptions = [
+        ...state.clubs.map(
+          (c) =>
+            `<option value="${escapeHtml(c.id)}"${group.targetClubId === c.id ? ' selected' : ''}>${escapeHtml(c.name)}</option>`
+        ),
+        `<option value="__new__"${group.targetClubId === '__new__' ? ' selected' : ''}>+ Add as new club (${escapeHtml(group.newClubName)})</option>`,
+      ].join('');
+
+      const subtitleParts = [
+        group.detectedClubModel ? `${group.detectedClubModel}` : '',
+        carryValues.length
+          ? `${carryValues.length} shot${carryValues.length === 1 ? '' : 's'} · Avg ${st.avg.toFixed(1)}y · Min ${st.min.toFixed(1)}y · Max ${st.max.toFixed(1)}y`
+          : '0 shots selected for chosen date(s)',
+      ].filter(Boolean);
+
+      return `
+        <div class="ai-preview-card">
+          <div class="ai-preview-card-head">
+            <div class="ai-preview-club-title">
+              <strong>${escapeHtml(group.detectedClubType)}</strong>
+              <small>${escapeHtml(subtitleParts.join(' · '))}</small>
+            </div>
+            <select class="ai-club-select" data-group-key="${escapeHtml(group.groupKey)}" aria-label="Target club in bag">
+              ${clubOptions}
+            </select>
+          </div>
+          ${
+            finalFlagged.length
+              ? `<div class="ai-shot-pills">
+                  ${finalFlagged
+                    .map(
+                      ({ shot, isDupe }) => `
+                    <span class="ai-shot-pill${isDupe ? ' is-dupe' : ''}" title="${escapeHtml(shot.dateLabel)}${isDupe ? ' · Already in club' : ''}">
+                      ${shot.carry.toFixed(1)}y
+                      <button type="button" data-drop-shot="${escapeHtml(shot.id)}" aria-label="Remove ${shot.carry.toFixed(1)} yards">×</button>
+                    </span>`
+                    )
+                    .join('')}
+                </div>`
+              : `<div class="preview-warn">No shots match the currently selected date filter for this club.</div>`
+          }
+          ${
+            dupeCount > 0
+              ? `<div class="ai-dupe-note">⚠ ${dupeCount} shot${dupeCount === 1 ? '' : 's'} match carry values already in ${escapeHtml(matchedClub?.shortName || 'this club')}${skipDupes ? ' (skipped)' : ''}.</div>`
+              : ''
+          }
+        </div>
+      `;
+    })
+    .join('');
+
+  if (!entries.length) {
+    pendingImport = null;
+    confirmBtn.disabled = true;
+  } else {
+    pendingImport = { isJsonBackup: false, isScreenshot: true, entries };
+    confirmBtn.disabled = false;
+  }
+
+  const metaRight = [
+    `${entries.length} club${entries.length === 1 ? '' : 's'} · ${totalIncluded} carry shot${totalIncluded === 1 ? '' : 's'}`,
+    totalExcludedByDate > 0 ? `${totalExcludedByDate} filtered out by date` : '',
+    totalDupesSkipped > 0 ? `${totalDupesSkipped} dupes skipped` : '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
+
+  previewEl.innerHTML = `
+    <div class="preview-meta">
+      <span>✓ TrackMan AI Scan (${scannedShotData.fileCount} screenshot${scannedShotData.fileCount === 1 ? '' : 's'})</span>
+      <span>${escapeHtml(metaRight)}</span>
+    </div>
+    <div class="ai-preview-groups">${cardsHtml}</div>
+  `;
+
+  previewEl.querySelectorAll('[data-group-key]').forEach((sel) => {
+    sel.addEventListener('change', () => {
+      const grp = scannedShotData.groups.find((g) => g.groupKey === sel.dataset.groupKey);
+      if (grp) {
+        grp.targetClubId = sel.value;
+        renderScreenshotPreview();
+      }
+    });
+  });
+
+  previewEl.querySelectorAll('[data-drop-shot]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      removedScanShotIds.add(btn.dataset.dropShot);
+      renderScreenshotPreview();
+    });
+  });
+}
+
+async function runScreenshotScan() {
+  if (!queuedShotFiles.length) {
+    showToast('Choose at least one TrackMan screenshot first.');
+    return;
+  }
+  const scanBtn = document.getElementById('scanShotsBtn');
+  scanBtn.disabled = true;
+  scanBtn.textContent = 'Scanning…';
+  setShotScanStatus(`Scanning screenshot 1 of ${queuedShotFiles.length} with Firebase AI Logic…`, 'info');
+
+  try {
+    const result = await scanTrackManScreenshots(
+      queuedShotFiles.map((q) => q.file),
+      state.clubs,
+      (idx, total, fileName) => {
+        setShotScanStatus(`Scanning screenshot ${idx} of ${total} (${fileName}) with Firebase AI Logic…`, 'info');
+      }
+    );
+
+    scannedShotData = result;
+    removedScanShotIds = new Set();
+
+    const targetISO = (document.getElementById('shotTargetDateInput').value || '').trim();
+    selectedScanDates = new Set();
+
+    if (targetISO) {
+      if (result.dates.some((d) => d.dateISO === targetISO)) {
+        selectedScanDates.add(targetISO);
+        setShotScanStatus(
+          `Filtered to ${formatReadableDate(targetISO)} only. Toggle other dates below if needed.`,
+          'info'
+        );
+      } else {
+        setShotScanStatus(
+          `No shots found for ${formatReadableDate(targetISO)} in these screenshots. Pick from the detected dates below.`,
+          'error'
+        );
+      }
+    } else if (result.dates.length > 1) {
+      // Auto-pick newest date only to prevent duplicating older sessions
+      selectedScanDates.add(result.dates[0].dateISO);
+      setShotScanStatus(
+        `Detected ${result.dates.length} dates — pre-selected newest date (${result.dates[0].dateLabel}) only to prevent duplicates.`,
+        'info'
+      );
+    } else if (result.dates.length === 1) {
+      selectedScanDates.add(result.dates[0].dateISO);
+      setShotScanStatus('');
+    } else {
+      setShotScanStatus('No individual shot carry yardages were found in those images. Try cropping closer to the Shots list.', 'error');
+    }
+
+    renderDateFilterChips();
+    renderScreenshotPreview();
+  } catch (err) {
+    console.error('TrackMan screenshot scan error:', err);
+    scannedShotData = null;
+    document.getElementById('shotDateFilterBar').classList.add('hidden');
+    setShotScanStatus(formatAiScanError(err), 'error');
+    renderScreenshotPreview();
+  } finally {
+    scanBtn.disabled = false;
+    scanBtn.textContent = 'Scan Screenshots with AI';
+  }
 }
 
 function updateImportPreview(rawText, filename = '') {
@@ -779,6 +1162,88 @@ function wireEvents() {
 
   // Import modal wiring
   document.getElementById('openImportBtn').addEventListener('click', openImportModal);
+
+  document.querySelectorAll('#importSourceSeg .seg-btn').forEach((btn) => {
+    btn.addEventListener('click', () => setImportSource(btn.dataset.importSource));
+  });
+
+  // TrackMan Screenshot (AI) wiring
+  document.getElementById('browseShotImgBtn').addEventListener('click', () => {
+    document.getElementById('shotImgInput').click();
+  });
+  document.getElementById('shotImgInput').addEventListener('change', (e) => {
+    if (e.target.files?.length) addShotImageFiles(e.target.files);
+    e.target.value = '';
+  });
+
+  const imgDz = document.getElementById('shotImgDropzone');
+  imgDz.addEventListener('dragover', (e) => {
+    e.preventDefault();
+    imgDz.classList.add('is-dragover');
+  });
+  imgDz.addEventListener('dragleave', () => imgDz.classList.remove('is-dragover'));
+  imgDz.addEventListener('drop', (e) => {
+    e.preventDefault();
+    imgDz.classList.remove('is-dragover');
+    if (e.dataTransfer?.files?.length) addShotImageFiles(e.dataTransfer.files);
+  });
+
+  document.getElementById('clearShotImgsBtn').addEventListener('click', () => {
+    clearQueuedShotImages();
+    renderScreenshotPreview();
+  });
+  document.getElementById('scanShotsBtn').addEventListener('click', runScreenshotScan);
+
+  document.getElementById('shotTargetDateInput').addEventListener('change', (e) => {
+    const val = (e.target.value || '').trim();
+    if (!scannedShotData) return;
+    selectedScanDates = new Set();
+    if (!val) {
+      scannedShotData.dates.forEach((d) => selectedScanDates.add(d.dateISO));
+      setShotScanStatus('');
+    } else if (scannedShotData.dates.some((d) => d.dateISO === val)) {
+      selectedScanDates.add(val);
+      setShotScanStatus(`Filtered to ${formatReadableDate(val)} only.`, 'info');
+    } else {
+      setShotScanStatus(`No shots found for ${formatReadableDate(val)} — pick from detected dates below.`, 'error');
+    }
+    renderDateFilterChips();
+    renderScreenshotPreview();
+  });
+
+  document.getElementById('clearTargetDateBtn').addEventListener('click', () => {
+    document.getElementById('shotTargetDateInput').value = '';
+    if (!scannedShotData) return;
+    selectedScanDates = new Set(scannedShotData.dates.map((d) => d.dateISO));
+    setShotScanStatus('');
+    renderDateFilterChips();
+    renderScreenshotPreview();
+  });
+
+  document.getElementById('dateNewestBtn').addEventListener('click', () => {
+    if (!scannedShotData || !scannedShotData.dates.length) return;
+    const newest = scannedShotData.dates[0].dateISO;
+    selectedScanDates = new Set([newest]);
+    document.getElementById('shotTargetDateInput').value = newest !== 'undated' ? newest : '';
+    setShotScanStatus('');
+    renderDateFilterChips();
+    renderScreenshotPreview();
+  });
+
+  document.getElementById('dateAllBtn').addEventListener('click', () => {
+    if (!scannedShotData) return;
+    selectedScanDates = new Set(scannedShotData.dates.map((d) => d.dateISO));
+    document.getElementById('shotTargetDateInput').value = '';
+    setShotScanStatus('');
+    renderDateFilterChips();
+    renderScreenshotPreview();
+  });
+
+  document.getElementById('shotSkipDupesChk').addEventListener('change', () => {
+    renderScreenshotPreview();
+  });
+
+  // Spreadsheet / CSV / JSON wiring
   document.getElementById('browseFileBtn').addEventListener('click', () => {
     document.getElementById('importFileInput').click();
   });
@@ -816,14 +1281,21 @@ function wireEvents() {
       return;
     }
 
-    const mode = document.querySelector('input[name="importMode"]:checked')?.value || 'replace-shots';
+    const mode = document.querySelector('input[name="importMode"]:checked')?.value || 'append-shots';
+    const shotCount = pendingImport.entries.reduce((s, e) => s + e.shots.length, 0);
+    const wasScreenshot = Boolean(pendingImport.isScreenshot);
     state.clubs = applyImportToBag(state.clubs, pendingImport.entries, mode);
     if (!state.clubs.some((c) => c.id === selectedClubId)) {
       selectedClubId = state.clubs[0]?.id || null;
     }
     document.getElementById('importModal').classList.add('hidden');
+    clearQueuedShotImages();
     persistAndRender();
-    showToast(`Imported ${pendingImport.entries.length} clubs from spreadsheet`);
+    showToast(
+      wasScreenshot
+        ? `Imported ${shotCount} carry shot${shotCount === 1 ? '' : 's'} across ${pendingImport.entries.length} club${pendingImport.entries.length === 1 ? '' : 's'} from TrackMan`
+        : `Imported ${pendingImport.entries.length} clubs from spreadsheet`
+    );
   });
 
   // Add/Edit Club modal wiring
