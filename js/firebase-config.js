@@ -12,6 +12,16 @@ export const FIREBASE_CONFIG = {
   measurementId: 'G-NJ62TLFGFZ',
 };
 
+export const APP_CHECK_CONFIG = {
+  // reCAPTCHA Enterprise (or 'v3') public site key registered in Firebase Console -> App Check
+  provider: 'enterprise',
+  siteKey: '6LeWiz4uAAAAAHoj7A1u-rsY3f8k1DueW95cuyvY',
+};
+
+export function isAppCheckConfigured() {
+  return Boolean(APP_CHECK_CONFIG.siteKey) && !APP_CHECK_CONFIG.siteKey.startsWith('YOUR_');
+}
+
 export function isFirebaseConfigured() {
   return (
     Boolean(FIREBASE_CONFIG.apiKey) &&

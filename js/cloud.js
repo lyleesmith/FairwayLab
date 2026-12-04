@@ -1,11 +1,17 @@
 // Firebase Auth + Cloud Firestore real-time sync (zero-build ESM via Google CDN)
-import { FIREBASE_CONFIG, isFirebaseConfigured } from './firebase-config.js';
+import {
+  APP_CHECK_CONFIG,
+  FIREBASE_CONFIG,
+  isAppCheckConfigured,
+  isFirebaseConfigured,
+} from './firebase-config.js';
 
 export const SDK_VERSION = '13.4.0';
 export const CDN_BASE = `https://www.gstatic.com/firebasejs/${SDK_VERSION}`;
 
 let sdk = null;
 let app = null;
+let appCheck = null;
 let auth = null;
 let db = null;
 let unsubscribeBag = null;
@@ -15,8 +21,12 @@ export function getFirebaseApp() {
   return app;
 }
 
+export function getFirebaseAppCheck() {
+  return appCheck;
+}
+
 /**
- * Dynamically load Firebase v11 modular SDK only when config is present.
+ * Dynamically load Firebase modular SDK only when config is present.
  * Keeps Local / Guest mode instant and completely functional offline.
  */
 export async function initCloud() {
@@ -25,7 +35,7 @@ export async function initCloud() {
   }
 
   if (app && auth && db) {
-    return { configured: true, auth, db };
+    return { configured: true, auth, db, appCheck };
   }
 
   const [appMod, authMod, fsMod] = await Promise.all([
@@ -36,6 +46,28 @@ export async function initCloud() {
 
   sdk = { appMod, authMod, fsMod };
   app = appMod.initializeApp(FIREBASE_CONFIG);
+
+  // Initialize Firebase App Check (reCAPTCHA Enterprise or v3) before backend service calls
+  if (isAppCheckConfigured()) {
+    try {
+      const host = window.location?.hostname || '';
+      if (host === 'localhost' || host === '127.0.0.1') {
+        self.FIREBASE_APPCHECK_DEBUG_TOKEN = true;
+      }
+      const appCheckMod = await import(`${CDN_BASE}/firebase-app-check.js`);
+      const provider =
+        APP_CHECK_CONFIG.provider === 'v3'
+          ? new appCheckMod.ReCaptchaV3Provider(APP_CHECK_CONFIG.siteKey)
+          : new appCheckMod.ReCaptchaEnterpriseProvider(APP_CHECK_CONFIG.siteKey);
+      appCheck = appCheckMod.initializeAppCheck(app, {
+        provider,
+        isTokenAutoRefreshEnabled: true,
+      });
+    } catch (err) {
+      console.warn('Firebase App Check init note:', err?.message || err);
+    }
+  }
+
   auth = authMod.getAuth(app);
 
   // Use persistent local cache so edits work offline at the range/course and auto-sync back online
