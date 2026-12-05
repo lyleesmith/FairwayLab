@@ -1,5 +1,5 @@
 // TrackMan App Screenshot Importer powered by Firebase AI Logic (Gemini Vision)
-import { CDN_BASE, getFirebaseApp, initCloud } from './cloud.js';
+import { CDN_BASE, getAppCheckInitError, getFirebaseApp, initCloud } from './cloud.js';
 import { FIREBASE_CONFIG, isFirebaseConfigured } from './firebase-config.js';
 import { canonicalClubKey } from './importer.js';
 
@@ -13,12 +13,11 @@ async function ensureAiClient() {
   if (!isFirebaseConfigured()) {
     throw new Error('Firebase is not configured yet.');
   }
-  let app = getFirebaseApp();
-  if (!app) {
-    const res = await initCloud();
-    if (!res.configured) throw new Error('Firebase is not configured yet.');
-    app = getFirebaseApp();
-  }
+  // Always await initCloud() so Firebase App Check finishes initializing before getAI()
+  const res = await initCloud();
+  if (!res.configured) throw new Error('Firebase is not configured yet.');
+  const app = getFirebaseApp();
+  if (!app) throw new Error('Firebase app failed to initialize.');
   if (!aiSdk) {
     aiSdk = await import(`${CDN_BASE}/firebase-ai.js`);
   }
@@ -295,22 +294,31 @@ export async function scanTrackManScreenshots(files, existingClubs = [], onProgr
 export function formatAiScanError(err) {
   const msg = String(err?.message || err || '');
   const lower = msg.toLowerCase();
+  const appCheckErr = getAppCheckInitError();
+  const detail = msg ? ` (Details: ${msg.slice(0, 220)})` : '';
+
+  if (
+    lower.includes('app check') ||
+    lower.includes('appcheck') ||
+    lower.includes('recaptcha') ||
+    lower.includes('attestation') ||
+    lower.includes('unauthenticated') ||
+    lower.includes('401') ||
+    appCheckErr
+  ) {
+    const initNote = appCheckErr ? ` [App Check init: ${appCheckErr.message || appCheckErr}]` : '';
+    return `Firebase App Check blocked this scan. Verify "${window.location.hostname}" is in your reCAPTCHA Enterprise key's domain list and App Check is registered — or temporarily Unenforce App Check on Firebase AI Logic.${initNote}${detail}`;
+  }
+  if (lower.includes('quota') || lower.includes('429') || lower.includes('resource_exhausted')) {
+    return `Gemini API rate limit reached. Wait a few seconds and try scanning again.${detail}`;
+  }
   if (
     lower.includes('permission_denied') ||
     lower.includes('api has not been used') ||
-    lower.includes('firebase ai') ||
-    lower.includes('firebasevertexai') ||
-    lower.includes('generativelanguage') ||
     lower.includes('403')
   ) {
     const pid = FIREBASE_CONFIG.projectId || 'your project';
-    return `Firebase AI Logic is not enabled yet for "${pid}". Open Firebase Console → Build → AI Logic → Get started (Gemini Developer API), wait ~30 seconds, and try scanning again.`;
-  }
-  if (lower.includes('quota') || lower.includes('429') || lower.includes('resource_exhausted')) {
-    return 'Gemini API rate limit reached. Wait a few seconds and try scanning again.';
-  }
-  if (lower.includes('app check') || lower.includes('appcheck')) {
-    return 'Firebase App Check blocked this request. Register this domain or disable App Check enforcement for AI Logic in Firebase Console.';
+    return `Permission denied (403) on "${pid}". If App Check is enforced on Firebase AI Logic, check App Check/reCAPTCHA setup or verify AI Logic is enabled.${detail}`;
   }
   return msg || 'Could not scan screenshot. Please try a clearer image.';
 }

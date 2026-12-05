@@ -12,8 +12,10 @@ export const CDN_BASE = `https://www.gstatic.com/firebasejs/${SDK_VERSION}`;
 let sdk = null;
 let app = null;
 let appCheck = null;
+let appCheckInitError = null;
 let auth = null;
 let db = null;
+let initPromise = null;
 let unsubscribeBag = null;
 let saveTimer = null;
 
@@ -23,6 +25,10 @@ export function getFirebaseApp() {
 
 export function getFirebaseAppCheck() {
   return appCheck;
+}
+
+export function getAppCheckInitError() {
+  return appCheckInitError;
 }
 
 /**
@@ -38,57 +44,72 @@ export async function initCloud() {
     return { configured: true, auth, db, appCheck };
   }
 
-  const [appMod, authMod, fsMod] = await Promise.all([
-    import(`${CDN_BASE}/firebase-app.js`),
-    import(`${CDN_BASE}/firebase-auth.js`),
-    import(`${CDN_BASE}/firebase-firestore.js`),
-  ]);
+  if (initPromise) {
+    return initPromise;
+  }
 
-  sdk = { appMod, authMod, fsMod };
-  app = appMod.initializeApp(FIREBASE_CONFIG);
+  initPromise = (async () => {
+    const [appMod, authMod, fsMod] = await Promise.all([
+      import(`${CDN_BASE}/firebase-app.js`),
+      import(`${CDN_BASE}/firebase-auth.js`),
+      import(`${CDN_BASE}/firebase-firestore.js`),
+    ]);
 
-  // Initialize Firebase App Check (reCAPTCHA Enterprise or v3) before backend service calls
-  if (isAppCheckConfigured()) {
-    try {
-      const host = window.location?.hostname || '';
-      if (host === 'localhost' || host === '127.0.0.1') {
-        self.FIREBASE_APPCHECK_DEBUG_TOKEN = true;
+    sdk = { appMod, authMod, fsMod };
+    app = appMod.initializeApp(FIREBASE_CONFIG);
+
+    // Initialize Firebase App Check (reCAPTCHA Enterprise or v3) before backend service calls
+    if (isAppCheckConfigured()) {
+      try {
+        const host = window.location?.hostname || '';
+        if (host === 'localhost' || host === '127.0.0.1') {
+          self.FIREBASE_APPCHECK_DEBUG_TOKEN = true;
+        }
+        const appCheckMod = await import(`${CDN_BASE}/firebase-app-check.js`);
+        const provider =
+          APP_CHECK_CONFIG.provider === 'v3'
+            ? new appCheckMod.ReCaptchaV3Provider(APP_CHECK_CONFIG.siteKey)
+            : new appCheckMod.ReCaptchaEnterpriseProvider(APP_CHECK_CONFIG.siteKey);
+        appCheck = appCheckMod.initializeAppCheck(app, {
+          provider,
+          isTokenAutoRefreshEnabled: true,
+        });
+        appCheckInitError = null;
+      } catch (err) {
+        appCheckInitError = err;
+        console.warn('Firebase App Check init note:', err?.message || err);
       }
-      const appCheckMod = await import(`${CDN_BASE}/firebase-app-check.js`);
-      const provider =
-        APP_CHECK_CONFIG.provider === 'v3'
-          ? new appCheckMod.ReCaptchaV3Provider(APP_CHECK_CONFIG.siteKey)
-          : new appCheckMod.ReCaptchaEnterpriseProvider(APP_CHECK_CONFIG.siteKey);
-      appCheck = appCheckMod.initializeAppCheck(app, {
-        provider,
-        isTokenAutoRefreshEnabled: true,
-      });
-    } catch (err) {
-      console.warn('Firebase App Check init note:', err?.message || err);
     }
-  }
 
-  auth = authMod.getAuth(app);
+    auth = authMod.getAuth(app);
 
-  // Use persistent local cache so edits work offline at the range/course and auto-sync back online
+    // Use persistent local cache so edits work offline at the range/course and auto-sync back online
+    try {
+      db = fsMod.initializeFirestore(app, {
+        localCache: fsMod.persistentLocalCache({
+          tabManager: fsMod.persistentMultipleTabManager(),
+        }),
+      });
+    } catch {
+      db = fsMod.getFirestore(app);
+    }
+
+    // Handle mobile redirect sign-in results silently if returning from Google redirect
+    try {
+      await authMod.getRedirectResult(auth);
+    } catch (err) {
+      console.warn('Redirect sign-in note:', err?.code || err);
+    }
+
+    return { configured: true, auth, db, appCheck };
+  })();
+
   try {
-    db = fsMod.initializeFirestore(app, {
-      localCache: fsMod.persistentLocalCache({
-        tabManager: fsMod.persistentMultipleTabManager(),
-      }),
-    });
-  } catch {
-    db = fsMod.getFirestore(app);
-  }
-
-  // Handle mobile redirect sign-in results silently if returning from Google redirect
-  try {
-    await authMod.getRedirectResult(auth);
+    return await initPromise;
   } catch (err) {
-    console.warn('Redirect sign-in note:', err?.code || err);
+    initPromise = null;
+    throw err;
   }
-
-  return { configured: true, auth, db };
 }
 
 export function onAuthChange(callback) {
