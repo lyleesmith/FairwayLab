@@ -32,6 +32,16 @@ export function getAppCheckInitError() {
 }
 
 /**
+ * Ensure a valid App Check token is available (optionally force-refreshing stale tokens).
+ */
+export async function refreshAppCheckToken(forceRefresh = false) {
+  if (!appCheck) return null;
+  const appCheckMod = await import(`${CDN_BASE}/firebase-app-check.js`);
+  const res = await appCheckMod.getToken(appCheck, forceRefresh);
+  return res?.token || null;
+}
+
+/**
  * Safe diagnostic helper (triggered only by ?testAppCheck=1) to verify Fraud Defense /
  * reCAPTCHA Enterprise token exchange without impacting normal site usage.
  */

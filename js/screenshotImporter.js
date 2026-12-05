@@ -1,5 +1,12 @@
 // TrackMan App Screenshot Importer powered by Firebase AI Logic (Gemini Vision)
-import { CDN_BASE, getAppCheckInitError, getFirebaseApp, initCloud } from './cloud.js';
+import {
+  CDN_BASE,
+  getAppCheckInitError,
+  getFirebaseApp,
+  getFirebaseAppCheck,
+  initCloud,
+  refreshAppCheckToken,
+} from './cloud.js';
 import { FIREBASE_CONFIG, isFirebaseConfigured } from './firebase-config.js';
 import { canonicalClubKey } from './importer.js';
 
@@ -23,6 +30,14 @@ async function ensureAiClient() {
   }
   if (!aiInstance) {
     aiInstance = aiSdk.getAI(app, { backend: new aiSdk.GoogleAIBackend() });
+  }
+  if (getFirebaseAppCheck()) {
+    try {
+      await refreshAppCheckToken(false);
+    } catch (err) {
+      // Force-refresh once if the cached token in IndexedDB is stale
+      await refreshAppCheckToken(true);
+    }
   }
   return { aiSdk, ai: aiInstance };
 }
@@ -169,7 +184,22 @@ async function scanSingleScreenshot(file, aiSdkRef, aiRef) {
           responseSchema,
         },
       });
-      const result = await model.generateContent([prompt, imagePart]);
+      let result;
+      try {
+        result = await model.generateContent([prompt, imagePart]);
+      } catch (genErr) {
+        const genMsg = String(genErr?.message || '').toLowerCase();
+        if (
+          getFirebaseAppCheck() &&
+          (genMsg.includes('app check') || genMsg.includes('401') || genMsg.includes('unauthenticated'))
+        ) {
+          // Auto-recover from stale/expired cached App Check token on long-open tabs
+          await refreshAppCheckToken(true);
+          result = await model.generateContent([prompt, imagePart]);
+        } else {
+          throw genErr;
+        }
+      }
       const rawText = result.response.text();
       const parsed = JSON.parse(rawText);
       const clubType = String(parsed.clubType || parsed.clubModel || 'Unknown Club').trim();

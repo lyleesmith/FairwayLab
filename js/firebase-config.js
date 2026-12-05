@@ -13,8 +13,8 @@ export const FIREBASE_CONFIG = {
 };
 
 export const APP_CHECK_CONFIG = {
-  // Set enabled: true once Fraud Defense / reCAPTCHA Enterprise token exchange is verified
-  enabled: false,
+  // Fraud Defense (reCAPTCHA Enterprise) public site key verified with Firebase App Check
+  enabled: true,
   provider: 'enterprise',
   siteKey: '6LeWiz4uAAAAAHoj7A1u-rsY3f8k1DueW95cuyvY',
 };
