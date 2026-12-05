@@ -13,13 +13,18 @@ export const FIREBASE_CONFIG = {
 };
 
 export const APP_CHECK_CONFIG = {
-  // reCAPTCHA Enterprise (or 'v3') public site key registered in Firebase Console -> App Check
+  // Set enabled: true once Fraud Defense / reCAPTCHA Enterprise token exchange is verified
+  enabled: false,
   provider: 'enterprise',
   siteKey: '6LeWiz4uAAAAAHoj7A1u-rsY3f8k1DueW95cuyvY',
 };
 
 export function isAppCheckConfigured() {
-  return Boolean(APP_CHECK_CONFIG.siteKey) && !APP_CHECK_CONFIG.siteKey.startsWith('YOUR_');
+  return (
+    Boolean(APP_CHECK_CONFIG.enabled) &&
+    Boolean(APP_CHECK_CONFIG.siteKey) &&
+    !APP_CHECK_CONFIG.siteKey.startsWith('YOUR_')
+  );
 }
 
 export function isFirebaseConfigured() {
