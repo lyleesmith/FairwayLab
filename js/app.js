@@ -13,6 +13,7 @@ import {
   signUpWithEmail,
   stopBagSubscription,
   subscribeToUserBag,
+  testAppCheckToken,
 } from './cloud.js';
 import {
   CLUB_COLORS,
@@ -1577,6 +1578,24 @@ async function bootstrapCloud() {
 
     // Check for ?share= read-only link first
     const params = new URLSearchParams(window.location.search);
+    if (params.get('testAppCheck') === '1') {
+      const banner = document.createElement('div');
+      banner.style.cssText =
+        'position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:200;max-width:680px;width:calc(100% - 24px);padding:12px 14px;border-radius:10px;font-size:0.82rem;line-height:1.45;background:#0f172a;color:#e2e8f0;border:1px solid #38bdf8;box-shadow:0 12px 30px rgba(0,0,0,0.55);';
+      banner.textContent = 'Testing Firebase App Check (Fraud Defense / reCAPTCHA Enterprise) token exchange…';
+      document.body.appendChild(banner);
+      testAppCheckToken().then((diag) => {
+        if (diag.ok) {
+          banner.style.borderColor = '#22c55e';
+          banner.style.color = '#bbf7d0';
+          banner.textContent = `✓ App Check token verified! (token length: ${diag.tokenLength}) — Ready to enable permanently.`;
+        } else {
+          banner.style.borderColor = '#f43f5e';
+          banner.style.color = '#fecdd3';
+          banner.textContent = `✗ App Check token failed [${diag.code}]: ${diag.message}`;
+        }
+      });
+    }
     const shareId = params.get('share');
     if (shareId) {
       const shared = await fetchSharedBag(shareId);

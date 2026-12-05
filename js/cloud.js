@@ -32,6 +32,47 @@ export function getAppCheckInitError() {
 }
 
 /**
+ * Safe diagnostic helper (triggered only by ?testAppCheck=1) to verify Fraud Defense /
+ * reCAPTCHA Enterprise token exchange without impacting normal site usage.
+ */
+export async function testAppCheckToken() {
+  if (!app) {
+    await initCloud();
+  }
+  if (!app || !APP_CHECK_CONFIG.siteKey) {
+    return { ok: false, code: 'no-site-key', message: 'Missing App Check siteKey in firebase-config.js' };
+  }
+  try {
+    const host = window.location?.hostname || '';
+    if (host === 'localhost' || host === '127.0.0.1') {
+      self.FIREBASE_APPCHECK_DEBUG_TOKEN = true;
+    }
+    const appCheckMod = await import(`${CDN_BASE}/firebase-app-check.js`);
+    if (!appCheck) {
+      const provider =
+        APP_CHECK_CONFIG.provider === 'v3'
+          ? new appCheckMod.ReCaptchaV3Provider(APP_CHECK_CONFIG.siteKey)
+          : new appCheckMod.ReCaptchaEnterpriseProvider(APP_CHECK_CONFIG.siteKey);
+      appCheck = appCheckMod.initializeAppCheck(app, {
+        provider,
+        isTokenAutoRefreshEnabled: true,
+      });
+    }
+    const res = await appCheckMod.getToken(appCheck, true);
+    if (res && res.token) {
+      return { ok: true, tokenLength: res.token.length };
+    }
+    return { ok: false, code: 'empty-token', message: 'App Check returned an empty token.' };
+  } catch (err) {
+    return {
+      ok: false,
+      code: err?.code || 'unknown',
+      message: err?.message || String(err),
+    };
+  }
+}
+
+/**
  * Dynamically load Firebase modular SDK only when config is present.
  * Keeps Local / Guest mode instant and completely functional offline.
  */
